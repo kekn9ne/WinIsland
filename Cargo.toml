@@ -1,0 +1,20 @@
+[package]
+name = "dynamic"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chrono = "0.4.43"
+display-info = "0.5.7"
+slint = { version = "1.15.0", features = ["raw-window-handle-06", "renderer-winit-skia-opengl"] }
+winit = "0.30.12"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+windows = { version = "0.62.2", features = ["Foundation", "Foundation_Collections", "Media_Control", "Storage_Streams", "Graphics_Imaging", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_UI_HiDpi", "UI_Notifications", "UI_Notifications_Management", "ApplicationModel"] }
+image = "0.24"
+tokio = { version = "1.49.0", features = ["rt", "macros", "rt-multi-thread", "time"] }
+raw-window-handle = "0.6.2"
+i-slint-backend-winit = { version = "=1.15.0", features = ["renderer-skia-opengl"] }
+
+[build-dependencies]
+slint-build = "1.15.0"

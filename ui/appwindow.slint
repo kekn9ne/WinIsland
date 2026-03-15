@@ -1,0 +1,630 @@
+import { Button, VerticalBox, HorizontalBox } from "std-widgets.slint";
+import "../fonts/SF-Pro-Display-Regular.otf";
+import "../fonts/SF-Pro-Display-Medium.otf";
+import "../fonts/SF-Pro-Display-Semibold.otf";
+import "../fonts/SF-Pro-Display-Bold.otf";
+import "../fonts/SF-Pro-Display-Light.otf";
+
+export component AppWindow inherits Window {
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    title: "Dynamic Island";
+    // Window width transitions quickly (50ms) to avoid instant resize glitch (square corners)
+    // Rect animates smoothly (350ms) within the pre-sized window → no jitter
+    property <length> target-rect-width: state == "idle" ? (media-playing ? 210px : 120px) : 320px;
+    animate target-rect-width { duration: 150ms; }
+    width: target-rect-width + 4px;
+    height: rect.height + 4px;
+    
+    // Properties interacting with Rust
+    in-out property <bool> has-media-image: false;
+    in-out property <string> time-string: "";
+    in-out property <string> date-string: "Monday, 1 January";
+    in-out property <string> state: "idle"; // "idle" or "expanded"
+    pure callback request-recenter();
+    in-out property <int> current-day: 1;
+    in-out property <[int]> calendar-days: [ 
+        0, 0, 1, 2, 3, 4, 5, 
+// ...
+    ]; // 0 = empty, 1-31 = day
+
+    in-out property <int> active-page: 0; // 0: Calendar, 1: Media, 2: Notifications
+
+    // Notification properties
+    in-out property <int> notif-count: 0;
+    in-out property <[string]> notif-app-names: [];
+    in-out property <[string]> notif-titles: [];
+    in-out property <[string]> notif-bodies: [];
+    in-out property <[string]> notif-times: [];
+    in-out property <[image]> notif-icons: [];
+    in-out property <[string]> notif-app-initials: [];
+    property <int> notif-expanded-index: -1; // -1 = none expanded
+    in-out property <string> media-title: "Song Title";
+    in-out property <string> media-artist: "Artist Name";
+    in-out property <float> media-progress: 0.0;
+    in-out property <string> media-current-time: "0:00";
+    in-out property <string> media-total-time: "0:00";
+    in-out property <bool> media-playing: false;
+    in-out property <image> media-image;
+    in-out property <float> window-opacity: 1.0; // Start visible
+    
+    pure callback media-prev();
+    pure callback media-toggle-play();
+    pure callback media-next();
+    pure callback request-media-sync();
+
+    // Visualizer bar heights (0.0 to 1.0, driven from Rust)
+    in-out property <float> vis-bar-1: 0.0;
+    in-out property <float> vis-bar-2: 0.0;
+    in-out property <float> vis-bar-3: 0.0;
+    in-out property <float> vis-bar-4: 0.0;
+    in-out property <float> vis-bar-5: 0.0;
+    in-out property <float> vis-bar-6: 0.0;
+
+    // ...
+
+
+
+    default-font-family: "SF Pro Display";
+
+    // ... (rest of properties)
+
+    rect := Rectangle {
+        opacity: window-opacity;
+        background: #000000;
+        border-radius: state == "idle" ? 18px : 24px;
+        width: state == "idle" ? (root.media-playing ? 210px : 120px) : 320px;
+        height: state == "idle" ? 36px : expanded-content.preferred-height;
+        clip: true;
+        // Center rect within fixed-width window (symmetric expansion)
+        x: (parent.width - self.width) / 2;
+        y: 2px;
+        
+        animate width { duration: 350ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1.0); }
+        animate height { duration: 350ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1.0); }
+        animate border-radius { duration: 350ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1.0); }
+
+        TouchArea {
+            clicked => {
+                if (root.state == "idle") {
+                    root.state = "expanded";
+                } else {
+                    root.state = "idle";
+                }
+                root.request-recenter();
+            }
+        }
+
+        // Idle View - Absolute positioning for smooth animation
+        // Album Art (far left, vertically centered)
+        Rectangle {
+            x: 8px;
+            y: (parent.height - self.height) / 2;
+            width: 26px;
+            height: 26px;
+            border-radius: 6px;
+            background: #333333;
+            clip: true;
+            opacity: (root.state == "idle" && root.media-playing) ? 1.0 : 0.0;
+            visible: root.state == "idle";
+            animate opacity { duration: 250ms; }
+
+            if (root.has-media-image) : Image {
+                source: root.media-image;
+                width: 100%; height: 100%;
+                image-fit: cover;
+            }
+        }
+
+        // Time text (always centered in rect)
+        idle-time := Text {
+            text: root.time-string;
+            color: white;
+            font-size: 14px;
+            font-weight: 600;
+            width: 100%;
+            height: 100%;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            opacity: root.state == "idle" ? 1.0 : 0.0;
+            visible: root.state == "idle";
+            animate opacity { duration: 200ms; }
+        }
+
+        // Visualizer (far right, vertically centered, 6 bars)
+        Rectangle {
+            property <length> vis-w: 22px;
+            x: parent.width - self.vis-w - 10px;
+            y: (parent.height - 22px) / 2;
+            width: self.vis-w;
+            height: 22px;
+            opacity: (root.state == "idle" && root.media-playing) ? 1.0 : 0.0;
+            visible: root.state == "idle";
+            animate opacity { duration: 250ms; }
+
+            // 6 Bars: capsule shape, Spotify green #1DB954, bell-curve
+            Rectangle {
+                x: 0px; width: 2px;
+                height: 2px + 10px * root.vis-bar-1;
+                y: (parent.height - self.height) / 2;
+                border-radius: 1px;
+                background: #1DB954;
+            }
+            Rectangle {
+                x: 4px; width: 2px;
+                height: 2px + 14px * root.vis-bar-2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 1px;
+                background: #1DB954;
+            }
+            Rectangle {
+                x: 8px; width: 2px;
+                height: 2px + 18px * root.vis-bar-3;
+                y: (parent.height - self.height) / 2;
+                border-radius: 1px;
+                background: #1DB954;
+            }
+            Rectangle {
+                x: 12px; width: 2px;
+                height: 2px + 18px * root.vis-bar-4;
+                y: (parent.height - self.height) / 2;
+                border-radius: 1px;
+                background: #1DB954;
+            }
+            Rectangle {
+                x: 16px; width: 2px;
+                height: 2px + 14px * root.vis-bar-5;
+                y: (parent.height - self.height) / 2;
+                border-radius: 1px;
+                background: #1DB954;
+            }
+            Rectangle {
+                x: 20px; width: 2px;
+                height: 2px + 10px * root.vis-bar-6;
+                y: (parent.height - self.height) / 2;
+                border-radius: 1px;
+                background: #1DB954;
+            }
+        }
+
+        // Expanded View Content Container
+        expanded-content := VerticalLayout {
+            padding: 15px;
+            spacing: 10px;
+            opacity: root.state == "expanded" ? 1.0 : 0.0;
+            visible: root.state == "expanded";
+            animate opacity { duration: 300ms; delay: 100ms; }
+
+            // Content Area (Switchable)
+            Rectangle {
+                clip: true;
+                height: root.active-page == 0 ? calendar-page.preferred-height :
+                       root.active-page == 1 ? media-page.preferred-height :
+                       notif-page.preferred-height;
+                // Calendar Page
+                calendar-page := VerticalLayout {
+                    visible: root.active-page == 0;
+                    opacity: root.active-page == 0 ? 1.0 : 0.0;
+                    animate opacity { duration: 200ms; }
+                    spacing: 10px;
+
+                    // Header — time large + date subtle
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: root.time-string;
+                            color: white;
+                            font-size: 28px;
+                            font-weight: 700;
+                            letter-spacing: 1px;
+                            horizontal-alignment: left;
+                        }
+                        Text {
+                            text: root.date-string;
+                            color: #6e6e73;
+                            font-size: 12px;
+                            font-weight: 500;
+                            horizontal-alignment: left;
+                        }
+                    }
+
+                    // Calendar Grid
+                    Rectangle {
+                        background: #1c1c1e;
+                        border-radius: 14px;
+                        height: 200px;
+
+                        VerticalLayout {
+                            padding-top: 10px;
+                            padding-bottom: 8px;
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 2px;
+
+                            // Weekday Headers
+                            HorizontalLayout {
+                                spacing: 0px;
+                                for day in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] : Rectangle {
+                                    width: (parent.width) / 7;
+                                    height: 22px;
+                                    Text {
+                                        text: day;
+                                        color: (day == "Sa" || day == "Su") ? #48484a : #8e8e93;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        width: 100%;
+                                        height: 100%;
+                                    }
+                                }
+                            }
+
+                            // Thin separator
+                            Rectangle {
+                                height: 1px;
+                                background: #2c2c2e;
+                            }
+
+                            // Days Grid
+                            GridLayout {
+                                spacing: 1px;
+                                for day[i] in root.calendar-days : Rectangle {
+                                    row: floor(i / 7); col: mod(i, 7);
+                                    width: (parent.width) / 7;
+                                    height: 26px;
+
+                                    // Today highlight circle
+                                    Rectangle {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        width: 26px;
+                                        height: 26px;
+                                        border-radius: 13px;
+                                        background: (day == root.current-day && day != 0) ? #0A84FF : transparent;
+                                    }
+
+                                    // Day number
+                                    Text {
+                                        text: day != 0 ? day : "";
+                                        color: (day == root.current-day && day != 0) ? white :
+                                               (day != 0 ? (mod(i, 7) >= 5 ? #636366 : #d1d1d6) : transparent);
+                                        font-size: 12px;
+                                        font-weight: (day == root.current-day && day != 0) ? 700 : 400;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        width: 100%;
+                                        height: 100%;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Media Page
+                media-page := VerticalLayout {
+                    visible: root.active-page == 1;
+                    opacity: root.active-page == 1 ? 1.0 : 0.0;
+                    animate opacity { duration: 200ms; }
+                    spacing: 10px;
+
+                    // Media Info
+                    HorizontalLayout {
+                        spacing: 15px;
+                        // Artwork
+                        Rectangle {
+                            width: 60px; height: 60px;
+                            background: #333333;
+                            border-radius: 8px;
+                            clip: true;
+                            
+                            // Placeholder (Visible only if NO image)
+                            if (!root.has-media-image) : Text { 
+                                text: "IMG"; 
+                                color: #666; 
+                                font-size: 12px;
+                                vertical-alignment: center; 
+                                horizontal-alignment: center; 
+                                width: 100%; height: 100%;
+                            }
+
+                            // Image (Visible only if image EXISTS)
+                            if (root.has-media-image) : Image {
+                                source: root.media-image;
+                                width: 100%; height: 100%;
+                                image-fit: cover;
+                            }
+                        }
+                        // Text Info
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            Text { text: root.media-title; color: white; font-size: 16px; font-weight: 600; overflow: elide; }
+                            Text { text: root.media-artist; color: #888888; font-size: 14px; overflow: elide; }
+                        }
+                    }
+
+                    // Progress Bar + Time Labels
+                    HorizontalLayout {
+                        spacing: 8px;
+                        height: 16px;
+                        Text {
+                            text: root.media-current-time;
+                            color: #8e8e93;
+                            font-size: 10px;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Rectangle {
+                                height: 4px;
+                                background: #333333;
+                                border-radius: 2px;
+                                Rectangle {
+                                    x: 0; y: 0; height: parent.height;
+                                    width: parent.width * root.media-progress;
+                                    background: white;
+                                    border-radius: 2px;
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.media-total-time;
+                            color: #8e8e93;
+                            font-size: 10px;
+                            vertical-alignment: center;
+                            horizontal-alignment: left;
+                        }
+                    }
+
+                    // Controls
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 30px;
+                        // Prev
+                        Rectangle {
+                            width: 32px; height: 32px;
+                            TouchArea { clicked => { root.media-prev(); } }
+                            Path {
+                                width: 20px; height: 20px;
+                                x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+                                commands: "M 18 2 L 18 18 L 2 10 Z";
+                                fill: white;
+                            }
+                            Rectangle {
+                                width: 3px; height: 16px;
+                                x: 6px; y: 8px;
+                                background: white;
+                            }
+                        }
+                        // Play/Pause
+                        Rectangle {
+                            width: 32px; height: 32px;
+                            TouchArea { clicked => { root.media-toggle-play(); } }
+                            if (!root.media-playing) : Path {
+                                width: 20px; height: 20px;
+                                x: (parent.width - self.width)/2 + 2px; y: (parent.height - self.height)/2;
+                                commands: "M 0 0 L 0 20 L 18 10 Z";
+                                fill: white;
+                            }
+                            if (root.media-playing) : Path {
+                                width: 18px; height: 20px;
+                                x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+                                commands: "M 0 0 L 6 0 L 6 20 L 0 20 Z M 12 0 L 18 0 L 18 20 L 12 20 Z";
+                                fill: white;
+                            }
+                        }
+                        // Next
+                        Rectangle {
+                            width: 32px; height: 32px;
+                            TouchArea { clicked => { root.media-next(); } }
+                            Path {
+                                width: 20px; height: 20px;
+                                x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+                                commands: "M 2 2 L 2 18 L 18 10 Z";
+                                fill: white;
+                            }
+                            Rectangle {
+                                width: 3px; height: 16px;
+                                x: 23px; y: 8px;
+                                background: white;
+                            }
+                        }
+                    }
+                }
+
+                // Notifications Page
+                notif-page := VerticalLayout {
+                    visible: root.active-page == 2;
+                    opacity: root.active-page == 2 ? 1.0 : 0.0;
+                    animate opacity { duration: 200ms; }
+                    spacing: 6px;
+
+                    // Header
+                    HorizontalLayout {
+                        Text {
+                            text: "Notifications";
+                            color: white;
+                            font-size: 16px;
+                            font-weight: 700;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text {
+                            text: root.notif-count > 0 ? root.notif-count : "";
+                            color: #8e8e93;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Notification list (scrollable area)
+                    Rectangle {
+                        background: transparent;
+                        height: 200px;
+                        clip: true;
+
+                        Flickable {
+                            width: 100%;
+                            height: 100%;
+                            viewport-height: notif-list.preferred-height;
+
+                            notif-list := VerticalLayout {
+                                spacing: 4px;
+
+                                if root.notif-count == 0 : Rectangle {
+                                    height: 60px;
+                                    Text {
+                                        text: "No notifications";
+                                        color: #636366;
+                                        font-size: 13px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        width: 100%;
+                                        height: 100%;
+                                    }
+                                }
+
+                                for i in root.notif-count : Rectangle {
+                                    background: #1c1c1e;
+                                    border-radius: 10px;
+                                    height: root.notif-expanded-index == i ? Math.max(52px, notif-body-full.preferred-height + notif-title-row.preferred-height + 28px) : 52px;
+                                    animate height { duration: 200ms; easing: ease-in-out; }
+
+                                    TouchArea {
+                                        clicked => {
+                                            if (root.notif-expanded-index == i) {
+                                                root.notif-expanded-index = -1;
+                                            } else {
+                                                root.notif-expanded-index = i;
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding: 10px;
+                                        spacing: 10px;
+
+                                        // App icon
+                                        Rectangle {
+                                            width: 32px;
+                                            height: 32px;
+                                            border-radius: 8px;
+                                            background: #2c2c2e;
+                                            y: 10px;
+                                            clip: true;
+
+                                            if root.notif-icons[i].width > 0 : Image {
+                                                source: root.notif-icons[i];
+                                                width: 100%;
+                                                height: 100%;
+                                                image-fit: contain;
+                                            }
+                                            if root.notif-icons[i].width <= 0 : Text {
+                                                text: root.notif-app-initials[i];
+                                                color: #8e8e93;
+                                                font-size: 14px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                                width: 100%;
+                                                height: 100%;
+                                            }
+                                        }
+
+                                        // Text content
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: start;
+                                            spacing: 2px;
+                                            padding-top: 2px;
+
+                                            notif-title-row := HorizontalLayout {
+                                                Text {
+                                                    text: root.notif-titles[i];
+                                                    color: white;
+                                                    font-size: 12px;
+                                                    font-weight: 600;
+                                                    overflow: elide;
+                                                    horizontal-stretch: 1;
+                                                }
+                                                Text {
+                                                    text: root.notif-times[i];
+                                                    color: #636366;
+                                                    font-size: 10px;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+
+                                            notif-body-full := Text {
+                                                text: root.notif-bodies[i];
+                                                color: #8e8e93;
+                                                font-size: 11px;
+                                                overflow: root.notif-expanded-index == i ? clip : elide;
+                                                wrap: root.notif-expanded-index == i ? word-wrap : no-wrap;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Pagination Dots (with scroll-to-switch)
+            Rectangle {
+                // Scroll area covers full width for easy targeting
+                TouchArea {
+                    scroll-event(e) => {
+                        if (e.delta-y < 0) {
+                            // Scroll down → next page
+                            if (root.active-page < 2) {
+                                root.active-page = root.active-page + 1;
+                                if (root.active-page == 1) {
+                                    root.request-media-sync();
+                                }
+                            }
+                        } else if (e.delta-y > 0) {
+                            // Scroll up → prev page
+                            if (root.active-page > 0) {
+                                root.active-page = root.active-page - 1;
+                            }
+                        }
+                        return accept;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Rectangle {
+                        width: 8px; height: 8px; border-radius: 4px;
+                        background: root.active-page == 0 ? white : #333333;
+                        animate background { duration: 200ms; }
+                        TouchArea { clicked => { root.active-page = 0; } }
+                    }
+                    Rectangle {
+                        width: 8px; height: 8px; border-radius: 4px;
+                        background: root.active-page == 1 ? white : #333333;
+                        animate background { duration: 200ms; }
+                        TouchArea { 
+                            clicked => { 
+                                root.active-page = 1; 
+                                root.request-media-sync();
+                            } 
+                        }
+                    }
+                    Rectangle {
+                        width: 8px; height: 8px; border-radius: 4px;
+                        background: root.active-page == 2 ? white : #333333;
+                        animate background { duration: 200ms; }
+                        TouchArea { clicked => { root.active-page = 2; } }
+                    }
+                }
+            }
+        }
+    }
+}
